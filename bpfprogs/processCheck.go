@@ -76,14 +76,14 @@ func (c *PCheck) pMonitorWorker(bpfProgs map[string]*list.List, direction string
 						}
 					}
 					// BPF program is not loaded.
-					// if user program is daemon then stop it and restart both the programs
 					if !bpfProgram {
 						log.Warn().Msgf("%s BPF program is not loaded, %s program reloading ...", bpf.Program.EntryFunctionName, bpf.Program.Name)
-						// User program is a daemon and running, stop before reloading the BPF program
-						if bpf.Program.UserProgramDaemon && userProgram {
-							if err := bpf.Stop(ifaceName, (*ifaces)[ifaceName], direction, c.Chain); err != nil {
-								log.Error().Err(err).Msgf("pMonitorWorker: BPF Program stop failed for program %s", bpf.Program.Name)
-							}
+						// Stop first to remove stale pins, otherwise Start fails
+						// re-pinning at the same path. Runs for all programs, not
+						// just daemons. Stop may fail if link/pins are already
+						// gone, so log and continue to Start.
+						if err := bpf.Stop(ifaceName, (*ifaces)[ifaceName], direction, c.Chain); err != nil {
+							log.Warn().Err(err).Msgf("pMonitorWorker: BPF Program stop before restart failed for program %s, continuing to reload anyway", bpf.Program.Name)
 						}
 						if err := bpf.Start(ifaceName, (*ifaces)[ifaceName], direction, c.Chain); err != nil {
 							log.Error().Err(err).Msgf("pMonitorWorker: BPF Program start failed for program %s", bpf.Program.Name)

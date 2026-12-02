@@ -55,6 +55,17 @@ func fakeExecCommandDaemon(command string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// fakeExecCommandSync is like fakeExecCommand but does not stub cmd.Process,
+// so Start()+Wait() really run the helper and the exit status
+// (mockedExitStatus) is observable.
+func fakeExecCommandSync(command string, args ...string) *exec.Cmd {
+	cs := []string{"-test.run=TestHelperProcess", "--", command}
+	cs = append(cs, args...)
+	cmd := exec.Command(os.Args[0], cs...)
+	cmd.Env = []string{"GO_WANT_HELPER_PROCESS=1"}
+	return cmd
+}
+
 func TestHelperProcess(t *testing.T) {
 	if os.Getenv("GO_WANT_HELPER_PROCESS") != "1" {
 		return
@@ -129,6 +140,7 @@ func TestNewBpfProgram(t *testing.T) {
 					BPFLogDir:  "",
 					DataCenter: "localdc",
 				},
+				IfaceName: ifaceName,
 			},
 		},
 		{name: "EmptyBPFProgram",
@@ -143,6 +155,7 @@ func TestNewBpfProgram(t *testing.T) {
 				BpfMaps:        make(map[string]BPFMap, 0),
 				MetricsBpfMaps: make(map[string]*MetricsBPFMap, 0),
 				HostConfig:     &config.Config{},
+				IfaceName:      ifaceName,
 			},
 		},
 	}
@@ -357,6 +370,68 @@ func TestBPF_Start(t *testing.T) {
 			}
 			if err := b.Start(tt.fields.ifaceName, "", models.IngressType, true); (err != nil) != tt.wantErr {
 				t.Errorf("BPF.Start() error = %v, wantErr %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// Test_UpdateArgs covers handling of a non-zero update command exit: it is
+// an error for daemon programs and suppressed for non-daemon ones.
+func Test_UpdateArgs(t *testing.T) {
+	execCommand = fakeExecCommandSync
+	defer func() { execCommand = exec.Command }()
+
+	type fields struct {
+		Program  models.BPFProgram
+		FilePath string
+	}
+	tests := []struct {
+		name    string
+		fields  fields
+		wantErr bool
+	}{
+		{
+			name: "NoFilePath",
+			fields: fields{
+				Program:  models.BPFProgram{},
+				FilePath: "",
+			},
+			wantErr: true,
+		},
+		{
+			name: "UserProgramDaemonTrue_NonZeroExitPropagates",
+			fields: fields{
+				Program: models.BPFProgram{
+					Name:              "nfprogram",
+					CmdUpdate:         GetTestExecutableName(),
+					UserProgramDaemon: true,
+				},
+				FilePath: GetTestExecutablePath(),
+			},
+			wantErr: true,
+		},
+		{
+			name: "UserProgramDaemonFalse_NonZeroExitSuppressed",
+			fields: fields{
+				Program: models.BPFProgram{
+					Name:              "nfprogram",
+					CmdUpdate:         GetTestExecutableName(),
+					UserProgramDaemon: false,
+				},
+				FilePath: GetTestExecutablePath(),
+			},
+			wantErr: false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &BPF{
+				Program:    tt.fields.Program,
+				FilePath:   tt.fields.FilePath,
+				HostConfig: &config.Config{},
+			}
+			if err := b.UpdateArgs("eth0", "", models.IngressType); (err != nil) != tt.wantErr {
+				t.Errorf("BPF.UpdateArgs() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
 	}
@@ -1002,5 +1077,53 @@ func Test_VerifyPinnedProgMapVanish(t *testing.T) {
 				t.Errorf("VerifyPinnedMapVanish() error : %v", err)
 			}
 		})
+	}
+}
+
+func TestBPF_IsLoaded(t *testing.T) {
+	tests := []struct {
+		name   string
+		progID uint32
+		want   bool
+	}{
+		{
+			name:   "ZeroProgID",
+			progID: 0,
+			want:   false,
+		},
+		{
+			// ID not loaded in the kernel, so IsLoaded returns false early.
+			name:   "InvalidNonZeroProgID",
+			progID: 0x7fffffff,
+			want:   false,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			b := &BPF{Program: models.BPFProgram{Name: "testprog"}}
+			b.ProgID.Store(tt.progID)
+			if got := b.IsLoaded(); got != tt.want {
+				t.Errorf("BPF.IsLoaded() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestBPF_Start_SetsIfaceName verifies Start records IfaceName.
+func TestBPF_Start_SetsIfaceName(t *testing.T) {
+	b := &BPF{
+		Program: models.BPFProgram{
+			Name:        "nfprogram",
+			AdminStatus: "enabled",
+		},
+		FilePath:   GetTestExecutablePath(),
+		HostConfig: &config.Config{},
+	}
+	// No ObjectFile/CmdStart, so Start skips the real attach/exec paths.
+	if err := b.Start("eth7", "", models.IngressType, true); err != nil {
+		t.Fatalf("BPF.Start() unexpected error = %v", err)
+	}
+	if b.IfaceName != "eth7" {
+		t.Errorf("BPF.Start() IfaceName = %q, want %q", b.IfaceName, "eth7")
 	}
 }
