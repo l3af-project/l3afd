@@ -567,18 +567,10 @@ func (b *BPF) LoadTCXAttachProgram(ifaceName, direction string) error {
 }
 
 // isAttachedToInterface reports whether the program's link is still
-// attached to its target network interface.
-//
-// Programs without a link-based attachment (classic TC filters loaded via
-// LoadTCAttachProgram, or user-space daemon programs) have a nil b.Link -
-// there is nothing to verify for those, so they are treated as attached.
-//
-// For XDP/TCX programs (b.Link set via link.AttachXDP/link.AttachTCX), the
-// link's file descriptor is queried for its current interface index and
-// compared against the live interface named b.IfaceName. This catches the
-// case where the interface was deleted and recreated (new ifindex, same
-// name) or the link was otherwise detached out from under l3afd, without
-// IsLoaded falsely reporting the program as healthy.
+// attached to its target interface. Programs without a link (classic TC
+// filters, user-space daemons) are treated as attached.
+// For XDP/TCX links, the link's ifindex is compared with the live interface
+// named b.IfaceName, catching an interface that was deleted and recreated.
 func (b *BPF) isAttachedToInterface() bool {
 	if b.Link == nil || b.IfaceName == "" {
 		return true
@@ -586,8 +578,7 @@ func (b *BPF) isAttachedToInterface() bool {
 	log.Info().Msgf("isAttachedToInterface - %s link and Interface %s is not empty", b.Program.Name, b.IfaceName)
 	info, err := b.Link.Info()
 	if err != nil {
-		// The link's file descriptor is no longer valid, e.g. the kernel
-		// tore it down when the interface was removed.
+		// Link fd no longer valid, e.g. interface was removed.
 		log.Warn().Err(err).Msgf("isAttachedToInterface - %s failed to fetch link info", b.Program.Name)
 		return false
 	}
@@ -599,7 +590,7 @@ func (b *BPF) isAttachedToInterface() bool {
 	case info.TCX() != nil:
 		linkIfindex = info.TCX().Ifindex
 	default:
-		// Not an interface-bound link type - nothing further to verify.
+		// Not an interface-bound link type.
 		return true
 	}
 
@@ -611,16 +602,9 @@ func (b *BPF) isAttachedToInterface() bool {
 	return true
 }
 
-// ifindexMatches reports whether linkIfindex still identifies the
-// interface named ifaceName. Callers only reach this with a linkIfindex
-// read back from a live, successfully-queried XDP/TCX link.Link - a real
-// interface ifindex is never 0, so a zero value paired with a known
-// ifaceName means the link itself has been torn down/detached (e.g.
-// interface removed), not an unsupported or not-yet-populated field. That
-// is a positive, resolvable mismatch, so it returns false rather than
-// assuming the program is still attached. Without an ifaceName there is
-// nothing to resolve a mismatch against, so that combination is treated as
-// unknown/attached instead of a false-positive mismatch.
+// ifindexMatches reports whether linkIfindex still identifies ifaceName.
+// A zero ifindex means the link was torn down, so it is a mismatch unless
+// ifaceName is empty (nothing to compare against, treated as attached).
 func ifindexMatches(linkIfindex uint32, ifaceName string) bool {
 	if linkIfindex == 0 {
 		return ifaceName == ""
@@ -628,7 +612,7 @@ func ifindexMatches(linkIfindex uint32, ifaceName string) bool {
 
 	iface, err := net.InterfaceByName(ifaceName)
 	if err != nil {
-		// Interface no longer exists under this name.
+		// Interface no longer exists.
 		return false
 	}
 

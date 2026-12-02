@@ -46,11 +46,7 @@ func assertExecutable(fPath string) error {
 	return nil
 }
 
-// Test_ifindexMatches exercises the pure ifindex-vs-interface comparison
-// that backs isAttachedToInterface's XDP/TCX mismatch detection, using the
-// real "lo" loopback interface (present on every host) as a stable,
-// non-privileged source of a genuine ifindex - no kernel eBPF calls
-// required.
+// Test_ifindexMatches tests ifindex comparison using the "lo" interface.
 func Test_ifindexMatches(t *testing.T) {
 	lo, err := net.InterfaceByName("lo")
 	if err != nil {
@@ -88,18 +84,14 @@ func Test_ifindexMatches(t *testing.T) {
 			want:        false,
 		},
 		{
-			// Same zero-ifindex check, but paired with a real interface name
-			// that would otherwise resolve and compare fine. This fails loudly
-			// if the zero-check is ever reordered to run after the
-			// net.InterfaceByName lookup instead of before it.
+			// Zero ifindex must be a mismatch even when the interface resolves.
 			name:        "ZeroIfindexIsMismatchEvenWithValidIface",
 			linkIfindex: 0,
 			ifaceName:   "lo",
 			want:        false,
 		},
 		{
-			// No ifaceName to resolve a mismatch against - treated as
-			// unknown/attached rather than a false-positive mismatch.
+			// No ifaceName to compare against - treated as attached.
 			name:        "ZeroIfindexEmptyIfaceNameTreatedAsUnknown",
 			linkIfindex: 0,
 			ifaceName:   "",
@@ -115,17 +107,9 @@ func Test_ifindexMatches(t *testing.T) {
 	}
 }
 
-// Test_isAttachedToInterface covers the short-circuit paths of the
-// interface-attachment check used by IsLoaded. Programs without a
-// link-based attachment (b.Link == nil - classic TC filters, chained or
-// user-daemon programs) or without a recorded IfaceName must never be
-// reported as "not attached", regardless of the value of the other field.
-//
-// Exercising the XDP/TCX mismatch branches themselves (info.XDP()/
-// info.TCX(), i.e. going through a real link.Link) needs a kernel-backed
-// link, which isn't obtainable in this unit test environment; that part of
-// the dispatch is covered indirectly by Test_ifindexMatches above and
-// needs to be verified end-to-end on a Linux host with eBPF support.
+// Test_isAttachedToInterface covers the short-circuit paths: a nil Link or
+// empty IfaceName is never reported as detached. The XDP/TCX branches need
+// a kernel-backed link and must be verified on a Linux host with eBPF.
 func Test_isAttachedToInterface(t *testing.T) {
 	tests := []struct {
 		name      string

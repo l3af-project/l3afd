@@ -55,15 +55,9 @@ func fakeExecCommandDaemon(command string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// fakeExecCommandSync is like fakeExecCommand but does not stub cmd.Process.
-// fakeExecCommand hardcodes Process so daemon-mode callers can read a PID
-// without actually starting anything; but that makes a real Start() fail
-// with "exec: already started" (exec.Cmd rejects Start() when Process is
-// already set), which would short-circuit callers - like UpdateArgs - that
-// need Start() to actually run the helper and Wait() to observe its exit
-// code. Use this instead whenever the code under test calls Start()+Wait()
-// synchronously and the exit status (mockedExitStatus) is what's being
-// tested.
+// fakeExecCommandSync is like fakeExecCommand but does not stub cmd.Process,
+// so Start()+Wait() really run the helper and the exit status
+// (mockedExitStatus) is observable.
 func fakeExecCommandSync(command string, args ...string) *exec.Cmd {
 	cs := []string{"-test.run=TestHelperProcess", "--", command}
 	cs = append(cs, args...)
@@ -381,12 +375,8 @@ func TestBPF_Start(t *testing.T) {
 	}
 }
 
-// Test_UpdateArgs covers UpdateArgs's handling of a non-zero exit from the
-// update command, which previously always failed Start() for every program -
-// including ones whose CmdUpdate is a run-to-completion (non-daemon)
-// process, where a non-zero exit isn't necessarily a real failure. The two
-// cases below are identical except for UserProgramDaemon, isolating exactly
-// that branch (see bpf.go UpdateArgs).
+// Test_UpdateArgs covers handling of a non-zero update command exit: it is
+// an error for daemon programs and suppressed for non-daemon ones.
 func Test_UpdateArgs(t *testing.T) {
 	execCommand = fakeExecCommandSync
 	defer func() { execCommand = exec.Command }()
@@ -1102,9 +1092,7 @@ func TestBPF_IsLoaded(t *testing.T) {
 			want:   false,
 		},
 		{
-			// A non-zero ID that doesn't correspond to any program loaded in
-			// the kernel: ebpf.NewProgramFromID fails and IsLoaded reports
-			// false without ever reaching the interface-attachment check.
+			// ID not loaded in the kernel, so IsLoaded returns false early.
 			name:   "InvalidNonZeroProgID",
 			progID: 0x7fffffff,
 			want:   false,
@@ -1121,9 +1109,7 @@ func TestBPF_IsLoaded(t *testing.T) {
 	}
 }
 
-// TestBPF_Start_SetsIfaceName verifies that Start records the interface it
-// was asked to attach to, since IsLoaded's interface-attachment check
-// depends on b.IfaceName being populated.
+// TestBPF_Start_SetsIfaceName verifies Start records IfaceName.
 func TestBPF_Start_SetsIfaceName(t *testing.T) {
 	b := &BPF{
 		Program: models.BPFProgram{
@@ -1133,10 +1119,7 @@ func TestBPF_Start_SetsIfaceName(t *testing.T) {
 		FilePath:   GetTestExecutablePath(),
 		HostConfig: &config.Config{},
 	}
-	// No ObjectFile/CmdStart is set, so Start skips the real attach/exec
-	// paths; isRunning -> IsLoaded sees ProgID 0 and b.Link == nil, both of
-	// which short-circuit to "not attached" without touching the kernel, so
-	// this can't false-negative on the feature under test.
+	// No ObjectFile/CmdStart, so Start skips the real attach/exec paths.
 	if err := b.Start("eth7", "", models.IngressType, true); err != nil {
 		t.Fatalf("BPF.Start() unexpected error = %v", err)
 	}
