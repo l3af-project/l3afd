@@ -521,12 +521,12 @@ func (b *BPF) UnloadTCProgram(ifaceName, direction string) error {
 	return nil
 }
 
-// LoadTCXAttachProgram - Load and attach xdp root program or any xdp program when chaining is disabled
+// LoadTCXAttachProgram - Load and attach tc root program or any tc program when chaining is disabled
 func (b *BPF) LoadTCXAttachProgram(ifaceName, direction string) error {
 
 	iface, err := net.InterfaceByName(ifaceName)
 	if err != nil {
-		log.Error().Err(err).Msgf("LoadXDPAttachProgram -look up network iface %q", ifaceName)
+		log.Error().Err(err).Msgf("LoadTCXAttachProgram -look up network iface %q", ifaceName)
 		return err
 	}
 
@@ -564,6 +564,61 @@ func (b *BPF) LoadTCXAttachProgram(ifaceName, direction string) error {
 		}
 	}
 	return nil
+}
+
+// isAttachedToInterface reports whether the program's link is still attached
+// to its target interface. Programs with no link-based attachment (nil
+// b.Link) are treated as attached. For XDP/TCX programs, it compares the
+// link's current ifindex against b.IfaceName - catching the case where the
+// interface was deleted/recreated or the link detached out from under l3afd.
+func (b *BPF) isAttachedToInterface() bool {
+	if b.Link == nil || b.IfaceName == "" {
+		return true
+	}
+	log.Info().Msgf("isAttachedToInterface - %s link and Interface %s is not empty", b.Program.Name, b.IfaceName)
+	info, err := b.Link.Info()
+	if err != nil {
+		// The link's file descriptor is no longer valid, e.g. the kernel
+		// tore it down when the interface was removed.
+		log.Warn().Err(err).Msgf("isAttachedToInterface - %s failed to fetch link info", b.Program.Name)
+		return false
+	}
+
+	var linkIfindex uint32
+	switch {
+	case info.XDP() != nil:
+		linkIfindex = info.XDP().Ifindex
+	case info.TCX() != nil:
+		linkIfindex = info.TCX().Ifindex
+	default:
+		// Not an interface-bound link type - nothing further to verify.
+		return true
+	}
+
+	if !ifindexMatches(linkIfindex, b.IfaceName) {
+		log.Warn().Msgf("isAttachedToInterface - %s link ifindex %d does not match interface %s", b.Program.Name, linkIfindex, b.IfaceName)
+		return false
+	}
+
+	return true
+}
+
+// ifindexMatches reports whether linkIfindex still identifies ifaceName. A
+// real ifindex is never 0, so linkIfindex == 0 means the link was torn down
+// (e.g. interface removed) and is treated as a mismatch. No ifaceName means
+// there's nothing to check against, so that's treated as attached.
+func ifindexMatches(linkIfindex uint32, ifaceName string) bool {
+	if linkIfindex == 0 {
+		return ifaceName == ""
+	}
+
+	iface, err := net.InterfaceByName(ifaceName)
+	if err != nil {
+		// Interface no longer exists under this name.
+		return false
+	}
+
+	return uint32(iface.Index) == linkIfindex
 }
 
 // LoadXDPAttachProgram - Load and attach xdp root program or any xdp program when chaining is disabled
