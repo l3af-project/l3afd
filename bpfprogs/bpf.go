@@ -70,7 +70,7 @@ type BPF struct {
 	Link              link.Link `json:"-"` // handle link object
 	ProbeLinks        []*link.Link
 	Deploying         atomic.Bool `json:"-"` // true while artifact fetch or Start is in flight; pMonitor skips the program during this window
-	IfaceName         string      // interface the program is (expected to be) attached to; used by IsLoaded to detect stale attachments
+	IfaceName         string      // interface the program is attached to; used by IsLoaded for stale-attachment checks
 }
 
 // MarshalJSON implements json.Marshaler for BPF. ProgID is stored as
@@ -566,11 +566,8 @@ func (b *BPF) UpdateArgs(ifaceName, ipv4_address, direction string) error {
 
 	if err := UpdateCmd.Wait(); err != nil {
 		stats.Add(1, stats.BPFUpdateFailedCount, b.Program.Name, direction, ifaceName, ipv4_address)
-		// Non-daemon update commands are run-to-completion processes; like
-		// StartUserProgram's handling of a non-daemon CmdStart, a non-zero
-		// exit here is only logged, not treated as a hard failure, since
-		// there's no persistent process whose exit code reflects ongoing
-		// health - only the daemon case indicates a real update failure.
+		// Non-daemon update commands run to completion; log, don't fail, same as
+		// StartUserProgram does for a non-daemon CmdStart.
 		if !b.Program.UserProgramDaemon {
 			log.Warn().Err(err).Msgf("cmd wait at starting of bpf program returned with error - %s", b.Program.Name)
 			return nil
@@ -1386,10 +1383,9 @@ func (b *BPF) InitialiseMetricMaps() error {
 	return nil
 }
 
-// IsLoaded - Method verifies whether bpf program is loaded or not
-// Here it checks whether prog ID is valid and active, and - for
-// link-based attachments (XDP/TCX) - that the program is still
-// attached to its target network interface.
+// IsLoaded - Method verifies whether bpf program is loaded or not.
+// Checks the prog ID is valid and active, and for link-based attachments
+// (XDP/TCX) that it's still attached to its target interface.
 func (b *BPF) IsLoaded() bool {
 	progID := ebpf.ProgramID(b.ProgID.Load())
 	if progID == 0 {

@@ -566,19 +566,11 @@ func (b *BPF) LoadTCXAttachProgram(ifaceName, direction string) error {
 	return nil
 }
 
-// isAttachedToInterface reports whether the program's link is still
-// attached to its target network interface.
-//
-// Programs without a link-based attachment (classic TC filters loaded via
-// LoadTCAttachProgram, or user-space daemon programs) have a nil b.Link -
-// there is nothing to verify for those, so they are treated as attached.
-//
-// For XDP/TCX programs (b.Link set via link.AttachXDP/link.AttachTCX), the
-// link's file descriptor is queried for its current interface index and
-// compared against the live interface named b.IfaceName. This catches the
-// case where the interface was deleted and recreated (new ifindex, same
-// name) or the link was otherwise detached out from under l3afd, without
-// IsLoaded falsely reporting the program as healthy.
+// isAttachedToInterface reports whether the program's link is still attached
+// to its target interface. Programs with no link-based attachment (nil
+// b.Link) are treated as attached. For XDP/TCX programs, it compares the
+// link's current ifindex against b.IfaceName - catching the case where the
+// interface was deleted/recreated or the link detached out from under l3afd.
 func (b *BPF) isAttachedToInterface() bool {
 	if b.Link == nil || b.IfaceName == "" {
 		return true
@@ -611,16 +603,10 @@ func (b *BPF) isAttachedToInterface() bool {
 	return true
 }
 
-// ifindexMatches reports whether linkIfindex still identifies the
-// interface named ifaceName. Callers only reach this with a linkIfindex
-// read back from a live, successfully-queried XDP/TCX link.Link - a real
-// interface ifindex is never 0, so a zero value paired with a known
-// ifaceName means the link itself has been torn down/detached (e.g.
-// interface removed), not an unsupported or not-yet-populated field. That
-// is a positive, resolvable mismatch, so it returns false rather than
-// assuming the program is still attached. Without an ifaceName there is
-// nothing to resolve a mismatch against, so that combination is treated as
-// unknown/attached instead of a false-positive mismatch.
+// ifindexMatches reports whether linkIfindex still identifies ifaceName. A
+// real ifindex is never 0, so linkIfindex == 0 means the link was torn down
+// (e.g. interface removed) and is treated as a mismatch. No ifaceName means
+// there's nothing to check against, so that's treated as attached.
 func ifindexMatches(linkIfindex uint32, ifaceName string) bool {
 	if linkIfindex == 0 {
 		return ifaceName == ""
