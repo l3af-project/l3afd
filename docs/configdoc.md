@@ -35,6 +35,7 @@ environment: PROD
 |kernel-major-version| `"5"`                    | Major version of the kernel required to run eBPF programs (Linux Only)                                                                                   | No |
 |kernel-minor-version| `"1"`                    | Minor version of the kernel required to run eBPF programs (Linux Only)                                                                                   | No |
 |shutdown-timeout| `"1s"`                   | Maximum amount of time allowed for l3afd to gracefully stop. After shutdown-timeout, l3afd will exit even if it could not stop applications.             | No |
+|stop-config-timeout| `"5s"`                   | Maximum amount of time to wait for an eBPF program's config monitor to acknowledge stop before continuing. Defaults to 5s                                 | No |
 |http-client-timeout| `"10s"`                  | Maximum amount of time allowed to get HTTP response headers when fetching a package from a repository                                                    | No |
 |max-nf-restart-count| `"3"`                    | Maximum number of tries to restart eBPF applications if they are not running                                                                             | No |
 |bpf-chaining-enabled| `"true"`                 | Boolean to set bpf-chaining. For more info about bpf chaining check [L3AF_KFaaS.pdf](https://github.com/l3af-project/l3af-arch/blob/main/L3AF_KFaaS.pdf) | Yes |

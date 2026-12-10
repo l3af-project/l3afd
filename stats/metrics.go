@@ -24,6 +24,9 @@ var (
 	BPFStartTime         *prometheus.GaugeVec
 	BPFMonitorMap        *prometheus.GaugeVec
 	BPFDeployFailedCount *prometheus.CounterVec
+	// BPFIfindexChangedCount counts checks that found a program no longer
+	// attached to its interface (ifindex changed or link torn down).
+	BPFIfindexChangedCount *prometheus.CounterVec
 )
 
 func SetupMetrics(hostname, daemonName, metricsAddr string) {
@@ -127,6 +130,16 @@ func SetupMetrics(hostname, daemonName, metricsAddr string) {
 	)
 	BPFDeployFailedCount = BPFDeployFailedCountVec.MustCurryWith(prometheus.Labels{"host": hostname})
 
+	bpfIfindexChangedCountVec := promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Namespace: daemonName,
+			Name:      "BPFIfindexChangedCount",
+			Help:      "The count of checks that found a BPF program no longer attached to its interface (ifindex changed)",
+		},
+		[]string{"host", "ebpf_program", "interface_name"},
+	)
+	BPFIfindexChangedCount = bpfIfindexChangedCountVec.MustCurryWith(prometheus.Labels{"host": hostname})
+
 	BPFStartCount = bpfStartCountVec.MustCurryWith(prometheus.Labels{"host": hostname})
 	// Prometheus handler
 	metricsHandler := promhttp.HandlerFor(prometheus.DefaultGatherer, promhttp.HandlerOpts{})
@@ -171,6 +184,27 @@ func Add(value float64, counterVec *prometheus.CounterVec, ebpfProgram, directio
 	if err != nil {
 		log.Warn().Msgf("Metrics: unable to fetch counter with fields: ebpf_program: %s, direction: %s, interface_name: %s",
 			ebpfProgram, direction, ifaceName)
+		return
+	}
+	bpfCounter.Add(value)
+}
+
+// AddForInterface increments a counterVec labelled only by program and interface.
+func AddForInterface(value float64, counterVec *prometheus.CounterVec, ebpfProgram, ifaceName string) {
+
+	if counterVec == nil {
+		log.Warn().Msg("Metrics: counter vector is nil and needs to be initialized before Incr")
+		return
+	}
+	bpfCounter, err := counterVec.GetMetricWith(
+		prometheus.Labels(map[string]string{
+			"ebpf_program":   ebpfProgram,
+			"interface_name": ifaceName,
+		}),
+	)
+	if err != nil {
+		log.Warn().Msgf("Metrics: unable to fetch counter with fields: ebpf_program: %s, interface_name: %s",
+			ebpfProgram, ifaceName)
 		return
 	}
 	bpfCounter.Add(value)

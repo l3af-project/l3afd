@@ -47,6 +47,9 @@ type Config struct {
 
 	ShutdownTimeout time.Duration
 
+	// StopConfigTimeout bounds how long BPF.Stop waits for a program's config monitor to acknowledge stop.
+	StopConfigTimeout time.Duration
+
 	SwaggerApiEnabled bool
 
 	// XDP Root program details.
@@ -130,6 +133,7 @@ func ReadConfig(configPath string) (*Config, error) {
 		EBPFPollInterval:               LoadOptionalConfigDuration(confReader, "web", "ebpf-poll-interval", 30*time.Second),
 		NMetricSamples:                 LoadOptionalConfigInt(confReader, "web", "n-metric-samples", 20),
 		ShutdownTimeout:                LoadOptionalConfigDuration(confReader, "l3afd", "shutdown-timeout", 25*time.Second),
+		StopConfigTimeout:              LoadOptionalConfigDuration(confReader, "l3afd", "stop-config-timeout", 5*time.Second),
 		SwaggerApiEnabled:              LoadOptionalConfigBool(confReader, "l3afd", "swagger-api-enabled", false),
 		Environment:                    LoadOptionalConfigString(confReader, "l3afd", "environment", ENV_PROD),
 		BpfMapDefaultPath:              LoadConfigString(confReader, "l3afd", "BpfMapDefaultPath"),

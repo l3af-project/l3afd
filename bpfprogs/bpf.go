@@ -50,6 +50,9 @@ var (
 const executePerm uint32 = 0111
 const bpfStatus string = "RUNNING"
 
+// defaultStopConfigTimeout is used when HostConfig.StopConfigTimeout is unset.
+const defaultStopConfigTimeout = 5 * time.Second
+
 // BPF defines run time details for BPFProgram.
 type BPF struct {
 	Program           models.BPFProgram
@@ -70,6 +73,7 @@ type BPF struct {
 	Link              link.Link `json:"-"` // handle link object
 	ProbeLinks        []*link.Link
 	Deploying         atomic.Bool `json:"-"` // true while artifact fetch or Start is in flight; pMonitor skips the program during this window
+	IfaceName         string      // interface the program is attached to; used by IsLoaded for stale-attachment checks
 }
 
 // MarshalJSON implements json.Marshaler for BPF. ProgID is stored as
@@ -117,6 +121,7 @@ func NewBpfProgram(ctx context.Context, program models.BPFProgram, conf *config.
 		Done:           nil,
 		HostConfig:     conf,
 		MapNamePath:    progMapFilePath,
+		IfaceName:      ifaceName,
 	}
 
 	return bpf
@@ -153,6 +158,7 @@ func LoadRootProgram(ifaceName string, direction string, progType string, conf *
 			HostConfig:      conf,
 			MapNamePath:     filepath.Join(conf.BpfMapDefaultPath, ifaceName, conf.XDPRootPackageName, version, conf.XDPRootMapName),
 			Link:            nil,
+			IfaceName:       ifaceName,
 		}
 	case models.TCType:
 		rootProgBPF = &BPF{
@@ -172,6 +178,7 @@ func LoadRootProgram(ifaceName string, direction string, progType string, conf *
 			FilePath:        "",
 			PrevMapNamePath: "",
 			HostConfig:      conf,
+			IfaceName:       ifaceName,
 		}
 		if direction == models.IngressType {
 			rootProgBPF.Program.MapName = conf.TCRootIngressMapName
@@ -300,7 +307,21 @@ func (b *BPF) Stop(ifaceName, ipv4_address, direction string, chain bool) error 
 	// Stop BPF configs
 	if len(b.Program.CmdConfig) > 0 && len(b.Program.ConfigFilePath) > 0 {
 		log.Info().Msgf("Stopping BPF configs %s ", b.Program.Name)
-		b.Done <- true
+		// Done is created in Start and has no receiver if Start failed early
+		// or the config goroutine already exited. An unconditional send would
+		// block forever while pMonitor holds its locks, so bound the wait.
+		if b.Done != nil {
+			timeout := defaultStopConfigTimeout
+			if b.HostConfig != nil && b.HostConfig.StopConfigTimeout > 0 {
+				timeout = b.HostConfig.StopConfigTimeout
+			}
+			select {
+			case b.Done <- true:
+			case <-time.After(timeout):
+				log.Warn().Msgf("Stop - %s config monitor did not acknowledge stop within %s", b.Program.Name, timeout)
+			}
+			b.Done = nil
+		}
 	}
 
 	// Reset ProgID
@@ -393,6 +414,7 @@ func (b *BPF) Start(ifaceName, ipv4_address, direction string, chain bool) error
 	if b.FilePath == "" {
 		return errors.New("no program binary path found")
 	}
+	b.IfaceName = ifaceName
 
 	if len(b.Program.CmdStart) > 0 {
 		// Verify other instance is running
@@ -561,6 +583,12 @@ func (b *BPF) UpdateArgs(ifaceName, ipv4_address, direction string) error {
 
 	if err := UpdateCmd.Wait(); err != nil {
 		stats.Add(1, stats.BPFUpdateFailedCount, b.Program.Name, direction, ifaceName, ipv4_address)
+		// Non-daemon update commands run to completion; log, don't fail, same as
+		// StartUserProgram does for a non-daemon CmdStart.
+		if !b.Program.UserProgramDaemon {
+			log.Warn().Err(err).Msgf("cmd wait at starting of bpf program returned with error - %s", b.Program.Name)
+			return nil
+		}
 		return fmt.Errorf("cmd wait at starting of bpf program returned with error %w", err)
 	}
 
@@ -1372,8 +1400,9 @@ func (b *BPF) InitialiseMetricMaps() error {
 	return nil
 }
 
-// IsLoaded - Method verifies whether bpf program is loaded or not
-// Here it checks whether prog ID is valid and active
+// IsLoaded - Method verifies whether bpf program is loaded or not.
+// Checks the prog ID is valid and active, and for link-based attachments
+// (XDP/TCX) that it's still attached to its target interface.
 func (b *BPF) IsLoaded() bool {
 	progID := ebpf.ProgramID(b.ProgID.Load())
 	if progID == 0 {
@@ -1385,6 +1414,12 @@ func (b *BPF) IsLoaded() bool {
 		return false
 	}
 	defer ebpfProg.Close()
+
+	if !b.isAttachedToInterface() {
+		log.Warn().Msgf("IsLoaded - %s program id %d is no longer attached to interface %s", b.Program.Name, uint32(progID), b.IfaceName)
+		return false
+	}
+
 	return true
 }
 

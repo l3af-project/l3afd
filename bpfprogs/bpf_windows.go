@@ -87,3 +87,9 @@ func (b *BPF) LoadBPFProgramProbeTypes(objSpec *ebpf.CollectionSpec) error {
 	// not implement nothing todo
 	return fmt.Errorf("LoadBPFProgramProbeTypes - Probes are Unsupported on windows")
 }
+
+// isAttachedToInterface - not implemented on Windows; always reports attached
+// to avoid false-positive restarts (see bpf_unix.go for the real check).
+func (b *BPF) isAttachedToInterface() bool {
+	return true
+}
